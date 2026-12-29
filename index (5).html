@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>디젤 엔진 순환 시뮬레이터</title>
+<meta name="claude:search" content="디젤 엔진의 시동과 4행정을 움직이는 그림으로 보는 시뮬레이터. 외부 온도를 바꾸며 P, V, Q, W, P-V 그래프, 이상 효율과 손실을 반영한 추정 효율을 비교한다. diesel cycle simulator.">
+<style>
+:root{color-scheme:light;--bg:#eef1f3;--panel:#fff;--ink:#17242d;--mute:#5b6b76;--line:#cbd3d9;--hot:#d5451b;--metal:#8796a1;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#121a20;--panel:#1b262e;--ink:#e8eef2;--mute:#9aabb6;--line:#34444f;--hot:#ff7a4d;--metal:#7f909c}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#121a20;--panel:#1b262e;--ink:#e8eef2;--mute:#9aabb6;--line:#34444f;--hot:#ff7a4d;--metal:#7f909c}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,sans-serif}
+main{max-width:900px;margin:auto;padding:16px}
+h1{font-size:1.4rem;margin:0 0 8px}h2{font-size:1rem;margin:0 0 6px}
+a{color:inherit;overflow-wrap:anywhere}
+section{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px;margin-top:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+canvas{width:100%;display:block}
+button,select{font:inherit;padding:6px 14px;border:1px solid var(--line);border-radius:4px;background:var(--panel);color:var(--ink)}
+button.on{background:var(--hot);color:#fff;border-color:var(--hot)}
+label{display:block;margin-top:8px}[hidden]{display:none!important}input[type=range]{width:100%;accent-color:var(--hot)}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;white-space:nowrap}
+td,th{border-bottom:1px solid var(--line);padding:4px 8px;text-align:right}td:first-child,th:first-child{text-align:left}
+tr.act{background:color-mix(in srgb,var(--hot) 18%,transparent)}
+.big{font-size:1.7rem;font-weight:700}.mute{color:var(--mute);font-size:.85rem}
+:root{--steel1:#5d6c69;--steel2:#e3eae8;--steel3:#7d8c88;--block:#2f7463;--block2:#245c4e;--case:#c3d3cb;--port:#3c4d48;--cool:#1c76ab}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--steel1:#53615e;--steel2:#cbd6d3;--steel3:#6d7c78;--block:#2c6b5b;--block2:#1f4f43;--case:#213b34;--port:#0c1815;--cool:#62b8e8}}
+:root[data-theme="dark"]{--steel1:#53615e;--steel2:#cbd6d3;--steel3:#6d7c78;--block:#2c6b5b;--block2:#1f4f43;--case:#213b34;--port:#0c1815;--cool:#62b8e8}
+#eng{max-width:480px;margin:auto}
+</style></head><body><main>
+<h1>디젤 엔진 순환 시뮬레이터</h1>
+<button id="start">시동 걸기</button> <button id="stop">연료 차단</button> <button id="step">단계별 보기</button> <button id="next" hidden>다음 단계</button>
+<label>외부(흡기) 온도 <b id="tv"></b><input id="T" type="range" min="-30" max="45" value="27"></label>
+<label>재생 속도<input id="sp" type="range" min="0.2" max="3" step="0.1" value="1"></label>
+<div class="grid">
+<section><h2 id="phase"></h2><label><input type="checkbox" id="up" checked> PCM 적용</label><label><input type="checkbox" id="uc" checked> 열변색 소재 적용</label>
+<canvas id="eng" width="720" height="880" role="img" aria-label="실린더, 밸브, 분사기, 피스톤, 커넥팅 로드, 크랭크축, 플라이휠"></canvas>
+<div id="live"></div></section>
+<section><h2>P-V 그래프</h2><canvas id="pv" width="360" height="300" role="img" aria-label="압력 부피 그래프"></canvas>
+<h2>크랭크축에 전달된 누적 일 (이상)</h2><canvas id="en" width="360" height="70"></canvas></section>
+</div>
+<section><h2>효율</h2><div class="grid">
+<div>이상 효율<div class="big" id="ei"></div><div id="wi"></div></div>
+<div>손실 반영 추정 효율<div class="big" id="er" style="color:var(--hot)"></div><div id="wr"></div></div></div>
+<p class="mute">문헌의 연료 절감률을 이 모델에 옮겨 온 추정입니다. PCM은 25 ℃ 미만 냉간 시동 주행에만, 열변색은 25 ℃ 이상에서 에어컨을 작게 설계한 경우에만 반영합니다. 시험 차량과 조건이 달라 실측값이 아닙니다.</p>
+<div class="scroll"><table id="loss"></table></div></section>
+<section><h2>과정별 값</h2><div class="scroll"><table id="tb"></table></div></section>
+<section><h2>보완 기술 테스트</h2>
+<p class="mute">위의 외부 온도를 함께 사용합니다. 아래 수치는 가정값으로 계산한 개념 비교이며 실측값이 아닙니다.</p>
+<div class="grid">
+<div><h2>상변화 물질(PCM)</h2>
+<button id="mw" class="on">겨울: 냉간 시동</button> <button id="ms">여름: 온도 급상승</button>
+<label>PCM 양 <b id="mv"></b><input id="pm" type="range" min="0" max="10" step="0.5" value="5"></label>
+<label id="hl">정지 후 지난 시간 <b id="hv"></b><input id="ph" type="range" min="0" max="48" value="12"></label>
+<canvas id="pc" role="img" aria-label="PCM 적용 전후 엔진 온도 비교 그래프"></canvas>
+<p id="pr"></p>
+<p class="mute">겨울: Park 외 실험의 예열 시간 40% 단축(95 ℃ 기준)을 90 ℃ 그래프에 적용했습니다. PCM 5 kg 비례, 48시간 열손실, 가열 20 kW, 열용량 100 kJ/K는 가정입니다. 여름: 잠열 200 kJ/kg, 전달 효율 70%, 남는 열 10 kW, 녹는점 95 ℃로 가정한 계산입니다.</p></div>
+<div><h2>열변색 차체</h2>
+<label>일사량 <b id="sv"></b><input id="sun" type="range" min="0" max="1000" step="50" value="700"></label>
+<p id="tc"></p><div class="scroll"><table id="tt"></table></div>
+<p class="mute">갈색 도료 실험의 반사율을 사용했습니다: 일반 18%, 열변색 55%(발색)~76%(무색). 면적 4 m²와 15~25 ℃ 전환 구간은 가정입니다. 이 값으로는 겨울에도 일반 도색보다 열을 덜 흡수합니다.</p></div>
+</div></section>
+<section><h2>참고 자료</h2><p class="mute">
+<a href="https://www.researchgate.net/publication/310750627_Experimental_study_on_heat_storage_system_using_phase-change_material_in_a_diesel_engine">디젤 엔진 PCM 축열 실험 논문 (Park 외 결과를 인용)</a><br>
+<a href="https://doi.org/10.1093/ijlct/ctt027">열변색 도료의 태양 반사율 실험 (Int. J. Low-Carbon Technologies)</a><br>
+<a href="https://bies.lbl.gov/news/11089/cool-colors-for-cars-could-improve-fuel-economy-reduce-emissions">LBNL, 차량 반사 도장과 연비 (2011)</a></p></section>
+</main>
+<script>
+const $=id=>document.getElementById(id),R=8.314,g=1.4,Cv=R/.4,Cp=Cv+R,P1=101325,Vd=500e-6,r=18,V2=Vd/(r-1),V1=V2+Vd;
+const T0=300.15,q0=Cp*T0*r**.4,Q0=P1*V1/(R*T0)*q0;
+let S,u=0,state='off',speed=0,cranks=0,last=0,stepMode=false,paused=false,pass=false;
+function calc(){
+const t=+$('T').value,T1=t+273.15,n=P1*V1/(R*T1),T2=T1*r**.4,Q1=Q0,rho=1+Q1/(n*Cp*T2),V3=V2*rho,P2=P1*r**g,T3=T2*rho,P4=P2*(V3/V1)**g,T4=T3*(V3/V1)**.4,Q2=n*Cv*(T4-T1),W=Q1-Q2,e=W/Q1;
+/* 실측 분배: WVU·ICCT(2014), 저온 연비: 33 K 하강에 18% 증가 */
+const eff=x=>.391/(1+.18*Math.max(0,25-x)/33+.001*Math.max(0,x-25));
+/* PCM: Park 외(1.6 L 디젤, NEDC) 연료 2.71% 감소. 열변색: LBNL(2011) 반사율 0.55 차이에 연비 2.0% */
+const m=+$('pm').value,keep=Math.max(0,1-$('ph').value/48),k=Math.max(0,Math.min(1,(t-15)/10));
+const fp=$('up').checked&&t<25?.0271*Math.min(1,m/5)*keep:0;
+const gain=$('uc').checked&&t>=25?.02*(.76-.18)/.55*Math.min(1,$('sun').value/700):0,ft=gain/(1+gain);
+const base=eff(t),er=base/((1-fp)*(1-ft));
+const L=[['배기가스',.355],['냉각수',.106],['급기 냉각기',.06],['주변 방열',.034],['마찰',.023],['펌핑',.017],['보조 장치',.013],[er>.391?'보완 기술 절감분':t>25?'고온 추가 손실 (추정)':'저온 추가 손실'+(t<-2?' (외삽)':''),.391-er]];
+S={t,T1,n,T2,T3,T4,Q1,Q2,W,e,er,rho,V3,P2,P4};
+$('tv').textContent=t+' ℃';
+$('ei').textContent=(e*100).toFixed(1)+'%';$('er').textContent=(er*100).toFixed(1)+'%';
+$('wi').textContent=`Q₁ ${f(Q1)} J, W ${f(W)} J, Q₂ ${f(Q2)} J`;
+$('wr').textContent=`기술 미적용 ${(base*100).toFixed(1)}% → 적용 ${(er*100).toFixed(1)}% (${er>=base?'+':''}${((er-base)*100).toFixed(1)}%p), 추정 알짜일 ${f(er*Q1)} J, 차단비 ${rho.toFixed(2)}`;
+$('loss').innerHTML='<tr><th>연료 에너지 분배 (WVU·ICCT 2014)</th><th>비율</th></tr>'+L.map(x=>`<tr><td>${x[0]}</td><td>${(x[1]*100).toFixed(1)}%</td></tr>`).join('');
+const st=(P,V,T)=>`${(P/1e6).toFixed(2)} / ${f(V*1e6)} / ${f(T-273.15)}`;
+const a=st(P1,V1,T1),b=st(P2,V2,T2),c=st(P2,V3,T3),d=st(P4,V1,T4);
+const W12=-n*Cv*(T2-T1),W23=P2*(V3-V2),W34=n*Cv*(T3-T4);
+const rows=[['1→2 단열 압축',a,b,0,W12],['2→3 등압 가열',b,c,Q1,W23],['3→4 단열 팽창',c,d,0,W34],['4→1 등적 방열',d,a,-Q2,0]];
+$('tb').innerHTML='<tr><th>과정</th><th>Q (J)</th><th>W (J)</th><th>ΔU (J)</th><th>시작 P(MPa)/V(cm³)/T(℃)</th><th>끝 P/V/T</th></tr>'+rows.map((x,i)=>`<tr id="r${i}"><td>${x[0]}</td><td>${f(x[3])}</td><td>${f(x[4])}</td><td>${f(x[3]-x[4])}</td><td>${x[1]}</td><td>${x[2]}</td></tr>`).join('');
+}
+const f=x=>(Math.abs(x)<.5?0:x).toFixed(0);
+const angle=u=>u;
+const sfrac=a=>{const t=a*Math.PI/180,k=40,L=130;return(k*(1-Math.cos(t))+L-Math.sqrt(L*L-(k*Math.sin(t))**2))/(2*k)};
+function gas(u){
+let V=V2+Vd*sfrac(angle(u)),{T1,T2,T3,T4,P2,P4,V3,n,Q1,Q2}=S,fire=state=='running';
+let P=P1,T=T1,row=-1,name='흡입',W=P1*(V-V2),Q=0;
+if(u>=180&&u<360){T=T1*(V1/V)**.4;P=P1*(V1/V)**g;row=0;name='1→2 단열 압축';W=P1*Vd-n*Cv*(T-T1)}
+else if(u>=360){
+const Wc=P1*Vd-n*Cv*(T2-T1);
+if(!fire){if(u<525){T=T1*(V1/V)**.4;P=P1*(V1/V)**g;name='팽창(연료 없음)';W=P1*Vd-n*Cv*(T-T1)}else{name=u<555?'대기 상태':'배기';W=u<555?P1*Vd:P1*(V-V2)}}
+else if(u<525){if(V<=V3&&u<450){P=P2;T=T2*V/V2;row=1;name='2→3 등압 가열: 연료 분사·연소';W=Wc+P2*(V-V2);Q=Q1*(V-V2)/(V3-V2)}else{P=P2*(V3/V)**g;T=T3*(V3/V)**.4;row=2;name='3→4 단열 팽창';W=Wc+P2*(V3-V2)+n*Cv*(T3-T);Q=Q1}}
+else{const We=Wc+P2*(V3-V2)+n*Cv*(T3-T4);
+if(u<555){const k=(u-525)/30;V=V1;P=P4+(P1-P4)*k;T=T4+(T1-T4)*k;row=3;name='4→1 등적 방열';W=We;Q=Q1-Q2*k}
+else{name='배기';W=We-P1*(V1-V);Q=Q1-Q2}}}
+return{V,P,T,row,name,W,Q};
+}
+const DEG=Math.PI/180,LK=3.25,calm=matchMedia('(prefers-reduced-motion: reduce)');
+const FONT='system-ui,sans-serif',lerp=(a,b,t)=>a+(b-a)*t;
+function fit(cv,ratio){const w=cv.clientWidth||360,h=Math.round(w*ratio),d=Math.min(3,devicePixelRatio||1);if(cv.width!=Math.round(w*d)||cv.height!=Math.round(h*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d);cv.style.height=h+'px'}const c=cv.getContext('2d');c.setTransform(d,0,0,d,0,0);c.clearRect(0,0,w,h);return[c,w,h]}
+/* ===== 엔진 단면 (480 x 590 좌표) ===== */
+const EW=480,EH=590,CX=190,DECK=140,ST=110,KR=ST/2,ROD=KR*LK,HB=ST/2,PINH=44,OY=DECK+2+PINH+ROD+KR;
+const LI=[0,180,9],LE=[525,720,9];
+const lift=(x,[a,b,h])=>x>a&&x<b?h*Math.sin(Math.PI*(x-a)/(b-a))**2:0;
+const dots=Array.from({length:120},()=>({x:Math.random(),y:Math.random(),a:Math.random()*7}));
+const fl={iv:0,ev:0,io:0,eo:0,t:0};
+function engine(G){
+  const cs=getComputedStyle(document.documentElement),C=k=>cs.getPropertyValue(k).trim(),now=performance.now(),dt=Math.min(.05,(now-fl.t)/1000)||0;fl.t=now;
+  const cv=$('eng'),[c,w]=fit(cv,EH/EW);c.scale(w/EW,w/EW);c.lineCap='round';c.lineJoin='round';
+  const tone=(T,al)=>{const h=Math.max(0,Math.min(1,(T-300)/1600));return`rgba(${50+175*h},${120-60*h},${230-190*h},${al})`};
+  const fired=state=='running',T1=S.T1,V1=V2+Vd;
+  const ink=C('--ink'),mute=C('--mute'),s1=C('--steel1'),s2=C('--steel2'),s3=C('--steel3'),th=u*DEG;
+  const pinY=OY-(KR*Math.cos(th)+Math.sqrt(ROD*ROD-(KR*Math.sin(th))**2)),px=CX+KR*Math.sin(th),py=OY-KR*Math.cos(th),face=pinY-PINH;
+  const shine=(x0,x1)=>{const g=c.createLinearGradient(x0,0,x1,0);g.addColorStop(0,s1);g.addColorStop(.35,s2);g.addColorStop(.6,s3);g.addColorStop(1,s1);return g};
+  const circ=(x,y,r,fill)=>{c.beginPath();c.arc(x,y,r,0,7);c.fillStyle=fill;c.fill()},ring=(x,y,r,col,lw)=>{c.beginPath();c.arc(x,y,r,0,7);c.strokeStyle=col;c.lineWidth=lw;c.stroke()};
+  const line=(a,b,d,e,col,lw)=>{c.strokeStyle=col;c.lineWidth=lw;c.beginPath();c.moveTo(a,b);c.lineTo(d,e);c.stroke()};
+  const rr=(x,y,a,b,r,fill)=>{c.beginPath();c.roundRect(x,y,a,b,r);c.fillStyle=fill;c.fill()};
+  /* 크랭크실 */
+  c.beginPath();for(const q of[[CX-78,300],[CX-126,352],[CX-126,500],[CX-88,566],[CX+88,566],[CX+126,500],[CX+126,352],[CX+78,300]])c.lineTo(...q);c.closePath();c.fillStyle=C('--case');c.fill();c.strokeStyle=C('--block2');c.lineWidth=7;c.stroke();
+  c.beginPath();c.moveTo(CX-101,538);c.lineTo(CX+101,538);c.lineTo(CX+86,562);c.lineTo(CX-86,562);c.closePath();c.fillStyle='#b7801f';c.fill();
+  /* 플라이휠 */
+  ring(CX,OY,93,s1,17);ring(CX,OY,85,s3,2);
+  c.beginPath();for(let i=0;i<72;i++){const q=th+i*Math.PI/36;c.moveTo(CX+101*Math.sin(q),OY-101*Math.cos(q));c.lineTo(CX+107*Math.sin(q),OY-107*Math.cos(q))}c.strokeStyle=s1;c.lineWidth=4;c.stroke();
+  for(let i=0;i<5;i++){const q=th+i*Math.PI*.4;line(CX+20*Math.sin(q),OY-20*Math.cos(q),CX+84*Math.sin(q),OY-84*Math.cos(q),s3,9)}
+  /* 스타터: 시동 때만 맞물림 */
+  const on=state=='starting',sx=CX+(on?117:131)*.8,sy=OY+(on?117:131)*.6;rr(sx,sy-17,74,34,7,on?C('--hot'):s1);circ(sx,sy,13,shine(sx-13,sx+13));c.beginPath();for(let i=0;i<10;i++){const q=-th*8.2+i*Math.PI/5;c.moveTo(sx+12*Math.cos(q),sy+12*Math.sin(q));c.lineTo(sx+16*Math.cos(q),sy+16*Math.sin(q))}c.strokeStyle=s1;c.lineWidth=4;c.stroke();
+  /* 블록과 냉각수 */
+  const L=CX-HB,R=CX+HB,blk=C('--block');
+  rr(L-34,DECK,34,172,[0,0,4,4],blk);rr(R,DECK,34,172,[0,0,4,4],blk);
+  const wc=C('--cool');rr(L-26,DECK+10,14,128,6,wc);rr(R+12,DECK+10,14,128,6,wc);
+  /* 가스: 압축비에 맞춘 피스톤 보울 */
+  const cr=r,cl=ST/(cr-1),bw=60,bd=Math.max(5,(cl-2)*ST/(bw*.8));
+  const bowl=()=>{c.lineTo(L+1,face);c.lineTo(CX-bw/2,face);c.bezierCurveTo(CX-bw/2-3,face+bd*1.1,CX-bw/4,face+bd*1.12,CX-9,face+bd*.72);c.quadraticCurveTo(CX,face+bd*.5,CX+9,face+bd*.72);c.bezierCurveTo(CX+bw/4,face+bd*1.12,CX+bw/2+3,face+bd*1.1,CX+bw/2,face);c.lineTo(R-1,face)};
+  c.save();c.beginPath();c.moveTo(L,DECK);bowl();c.lineTo(R,DECK);c.closePath();c.fillStyle=C('--panel');c.fill();c.fillStyle=tone(G.T,.75);c.fill();c.clip();
+  /* 분사와 불꽃 */
+  const spray=G.row==1,burn=fired&&u>=360&&u<430;
+  if(burn){const q=Math.sin(Math.PI*Math.min(1,(u-360)/70*.9+.1)),flick=calm.matches?1:.9+.1*Math.random();for(const sd of[-1,1]){const x=CX+sd*24,y=face+bd*.5,g=c.createRadialGradient(x,y,1,x,y,56*flick);g.addColorStop(0,`rgba(255,246,190,${.95*q})`);g.addColorStop(.35,`rgba(255,186,50,${.8*q})`);g.addColorStop(1,'rgba(230,60,10,0)');c.fillStyle=g;c.fillRect(L,DECK-2,ST,face+bd+20-DECK)}}
+  if(spray)for(const sd of[-1,1])for(const e of[.16,.3]){c.beginPath();c.moveTo(CX+sd*3,DECK+3);c.lineTo(CX+sd*40,DECK+3+40*e-3);c.lineTo(CX+sd*40,DECK+3+40*e+4);c.closePath();c.fillStyle=burn?'rgba(255,244,190,.85)':'rgba(120,92,20,.75)';c.fill()}
+  /* 가스 분자: 개수는 질량, 속도는 온도의 제곱근 */
+  const cnt=Math.min(120,Math.round(84*300/T1*(u<180||u>=525?G.V/V1:1))),sp=calm.matches&&state=='off'?0:.75*Math.sqrt(G.T/300)*dt,gh=face-DECK;
+  c.beginPath();for(let i=0;i<cnt;i++){const m=dots[i];m.x+=sp*Math.cos(m.a);m.y+=sp*Math.sin(m.a);if(m.x<0||m.x>1){m.a=Math.PI-m.a;m.x=Math.max(0,Math.min(1,m.x))}if(m.y<0||m.y>1){m.a=-m.a;m.y=Math.max(0,Math.min(1,m.y))}
+    const x=L+4+(ST-8)*m.x,dx=Math.abs(x-CX)/(bw/2),y=DECK+2+(gh-2+(dx<.9?bd*.75:-1))*m.y;c.moveTo(x+1.7,y);c.arc(x,y,1.7,0,7)}c.fillStyle='rgba(255,255,255,.92)';c.fill();c.strokeStyle='rgba(20,48,42,.28)';c.lineWidth=.5;c.stroke();
+  c.restore();
+  /* 실린더 헤드 */
+  rr(L-34,82,ST+68,DECK-82,[8,8,0,0],C('--block2'));
+  const lI=lift(u,LI),lE=lift(u,LE),VX=29;
+  const port=(dir,col)=>{c.strokeStyle=col;c.lineWidth=20;c.lineCap='butt';c.beginPath();c.moveTo(CX+dir*184,100);c.lineTo(CX+dir*80,100);c.quadraticCurveTo(CX+dir*VX,100,CX+dir*VX,DECK);c.stroke();c.lineCap='round'};
+  const po=C('--port');for(const d of[-1,1]){c.strokeStyle=C('--block');c.lineWidth=28;c.lineCap='butt';c.beginPath();c.moveTo(CX+d*182,100);c.lineTo(CX+d*88,100);c.stroke();port(d,po)}
+  c.globalAlpha=.85;port(-1,tone(T1,1));c.globalAlpha=.25+.6*Math.min(1,lE/5);port(1,tone(S.T4,1));c.globalAlpha=1;
+  fl.iv+=((state!='off'?lI/9:0)-fl.iv)*Math.min(1,dt*8);fl.ev+=((state!='off'?lE/9:0)-fl.ev)*Math.min(1,dt*8);fl.io=(fl.io+fl.iv*dt*1.1)%1;fl.eo=(fl.eo+fl.ev*dt*1.1)%1;
+  c.fillStyle='rgba(255,255,255,.9)';for(let i=0;i<22;i++){const o=((i*7)%11-5)*1.15,go=(q,dir,rev)=>{let v=rev?1-q:q,x,y;if(v<.6){x=lerp(184,80,v/.6);y=100+o}else{const t=(v-.6)/.4;x=(1-t)*(1-t)*80+2*(1-t)*t*VX+t*t*VX;y=(1-t)*(1-t)*100+2*(1-t)*t*100+t*t*(DECK-4);x+=o*t;y+=o*(1-t)}c.beginPath();c.arc(CX+dir*x,y,1.8,0,7);c.fill()};const sw=.025*Math.sin(now/130),cl01=q=>Math.max(0,Math.min(1,q));go(cl01((i/22+fl.io)%1+sw*(1-fl.iv)),-1,false);go(cl01((i/22+fl.eo)%1+sw*(1-fl.ev)),1,true)}
+  /* 밸브, 스프링, 캠축(크랭크의 절반 속도) */
+  const valve=(x,l,rng)=>{const tip=48+l;
+    c.fillStyle=shine(x-22,x+22);c.beginPath();c.moveTo(x-3,DECK-14+l);c.quadraticCurveTo(x-4,DECK-5+l,x-21,DECK-1+l);c.lineTo(x-21,DECK+2+l);c.lineTo(x+21,DECK+2+l);c.lineTo(x+21,DECK-1+l);c.quadraticCurveTo(x+4,DECK-5+l,x+3,DECK-14+l);c.closePath();c.fill();
+    line(x,tip+4,x,DECK-10+l,s2,5);line(x,82,x,96,s1,9);line(x,tip+4,x,DECK-10+l,s2,4.5);
+    for(let i=0;i<5;i++){const y=tip+7+i*(82-tip-10)/4;line(x-9,y,x+9,y+(i<4?2.5:0),s3,2.4)}
+    rr(x-13,tip,26,6,2,s1);
+    const pk=(rng[0]+rng[1])/2,rot=(u-pk)/2*DEG,cy=48-13;c.beginPath();for(let a=-180;a<=180;a+=5){const rad=13+lift(pk+2*a,[rng[0],rng[1],9]),q=Math.PI/2+a*DEG+rot;c.lineTo(x+rad*Math.cos(q),cy+rad*Math.sin(q))}c.closePath();c.fillStyle=s3;c.fill();c.strokeStyle=s1;c.lineWidth=1.5;c.stroke();circ(x,cy,5,s1)};
+  valve(CX-VX,lI,LI);valve(CX+VX,lE,LE);
+  /* 분사기 */
+  c.fillStyle=shine(CX-6,CX+6);c.beginPath();c.moveTo(CX-6,62);c.lineTo(CX+6,62);c.lineTo(CX+6,118);c.lineTo(CX+2.5,DECK+2);c.lineTo(CX-2.5,DECK+2);c.lineTo(CX-6,118);c.closePath();c.fill();
+  c.strokeStyle='#c39a2c';c.lineWidth=3.5;c.beginPath();c.moveTo(CX,64);c.lineTo(CX,12);c.quadraticCurveTo(CX,6,CX+6,6);c.lineTo(CX+90,6);c.stroke();
+  /* 크랭크축과 평형추, 커넥팅 로드 */
+  const cb=th+Math.PI/2;c.fillStyle=s1;c.beginPath();c.arc(CX,OY,62,cb-.95,cb+.95);c.arc(CX,OY,17,cb+1.5,cb-1.5,true);c.closePath();c.fill();
+  line(CX,OY,px,py,s1,27);
+  /* 피스톤 */
+  c.save();c.beginPath();bowl();c.lineTo(R-1,face+78);c.lineTo(CX+30,face+78);c.quadraticCurveTo(CX,face+48,CX-30,face+78);c.lineTo(L+1,face+78);c.closePath();c.fillStyle=shine(L,R);c.fill();c.strokeStyle=s1;c.lineWidth=1;c.stroke();c.restore();
+  for(const y of[18,25,32]){line(L+2,face+y,CX-bw/2-7,face+y,ink,2.6);line(CX+bw/2+7,face+y,R-2,face+y,ink,2.6)}
+  const dx=px-CX,dy=py-pinY,n=Math.hypot(dx,dy),ux=-dy/n,uy=dx/n;
+  c.fillStyle=shine(Math.min(CX,px)-13,Math.max(CX,px)+13);c.beginPath();c.moveTo(CX+ux*8,pinY+uy*8);c.lineTo(px+ux*13,py+uy*13);c.lineTo(px-ux*13,py-uy*13);c.lineTo(CX-ux*8,pinY-uy*8);c.closePath();c.fill();c.strokeStyle=s1;c.lineWidth=1;c.stroke();
+  line(CX+dx*.14,pinY+dy*.14,CX+dx*.82,pinY+dy*.82,s1,4);
+  circ(CX,pinY,13,s3);circ(CX,pinY,7,s1);circ(px,py,19,s3);circ(px,py,11,s1);circ(CX,OY,17,s3);circ(CX,OY,9,s1);
+  line(L,DECK,L,310,ink,2.5);line(R,DECK,R,310,ink,2.5);
+  /* 이름표: 오른쪽 열에 정렬 */
+  const fs=Math.max(13.5,12*EW/w);c.font=`600 ${fs}px ${FONT}`;c.textBaseline='middle';
+  const tag=(t,x,y,ax,ay)=>{line(ax,ay,x-6,y,mute,1);circ(ax,ay,2.2,ink);c.fillStyle=ink;c.fillText(t,x,y)},X=362;
+  c.fillStyle=ink;c.textAlign='right';c.fillText('흡기 '+(lI>.3?'열림':'닫힘'),CX-60,60);c.textAlign='left';c.fillText('배기 '+(lE>.3?'열림':'닫힘'),CX+62,60);
+  tag('연료 분사기',CX+112,16,CX+91,7);tag('냉각수',X,172,R+19,172);tag('피스톤',X,212,R-7,face+56);tag('커넥팅 로드',X,262,lerp(CX,px,.4)+6,lerp(pinY,py,.4));tag('크랭크축',X,346,CX+12,OY-4);tag('플라이휠',X,396,CX+93*Math.cos(.35),OY-93*Math.sin(.35));tag('스타터',X+8,sy+34,sx+46,sy+12);
+  /* 보완 기술 장치 */
+  c.textAlign='center';c.font=`600 ${Math.min(fs,15)}px ${FONT}`;
+  if($('up').checked){
+    const t=+$('T').value,lv=t<25?Math.max(0,1-$('ph').value/48):.6,full=$('pm').value/10;
+    for(const [y,col] of [[205,C('--hot')],[275,wc]]){line(82,y,L-22,y,col,7);if(fired){c.setLineDash([3,9]);c.lineDashOffset=(y<240?1:-1)*now/40;line(82,y,L-22,y,'#fff',2.5);c.setLineDash([])}}
+    rr(8,180,76,122,12,s1);rr(14,186,64,110,8,C('--panel'));
+    const hh=104*full*lv;rr(17,293-hh,58,hh,4,C('--hot'));
+    c.fillStyle=ink;c.fillText('PCM',46,320);c.fillText('열 저장',46,338);
+  }
+  if($('uc').checked){
+    const k=Math.max(0,Math.min(1,(+$('T').value-15)/10));
+    circ(22,22,10,'#e8a81c');
+    c.fillStyle=`hsl(205 15% ${25+60*k}%)`;c.beginPath();c.moveTo(36,42);c.quadraticCurveTo(70,4,120,14);c.lineTo(128,30);c.quadraticCurveTo(80,24,48,48);c.closePath();c.fill();c.strokeStyle=ink;c.lineWidth=1.5;c.stroke();
+    c.fillStyle=ink;c.fillText('열변색 차체',52,134);
+  }
+  c.textAlign='left';c.textBaseline='alphabetic';
+}
+
+function draw(){
+const s=getComputedStyle(document.documentElement),C=k=>s.getPropertyValue(k).trim(),G=gas(u),a=angle(u),th=a*Math.PI/180;
+engine(G);let c;
+$('phase').textContent=(state=='off'?'정지: ':state=='starting'?'시동 중: ':'')+G.name;
+$('live').textContent=`P ${(G.P/1e6).toFixed(2)} MPa, V ${f(G.V*1e6)} cm³, T ${f(G.T-273.15)} ℃, 누적 Q ${f(G.Q)} J, 누적 W ${f(G.W)} J`;
+for(let i=0;i<4;i++)$('r'+i).className=G.row==i?'act':'';
+c=$('pv').getContext('2d');c.clearRect(0,0,360,300);c.font='12px system-ui';
+const X=V=>45+V/560e-6*300,Y=P=>265-P/6.5e6*245;
+c.strokeStyle=C('--line');c.lineWidth=1;c.fillStyle=C('--mute');
+for(let p=0;p<=6;p+=2){c.beginPath();c.moveTo(45,Y(p*1e6));c.lineTo(345,Y(p*1e6));c.stroke();c.fillText(p+' MPa',4,Y(p*1e6)+4)}
+c.fillText('V (cm³)',290,292);for(const v of[0,200,400])c.fillText(v,X(v*1e-6),280);
+c.strokeStyle=C('--hot');c.lineWidth=2;c.beginPath();c.moveTo(X(V1),Y(P1));
+for(let i=0;i<=60;i++){const V=V1-(V1-V2)*i/60;c.lineTo(X(V),Y(P1*(V1/V)**g))}
+c.lineTo(X(S.V3),Y(S.P2));for(let i=0;i<=60;i++){const V=S.V3+(V1-S.V3)*i/60;c.lineTo(X(V),Y(S.P2*(S.V3/V)**g))}
+c.closePath();c.stroke();c.fillStyle=C('--ink');
+[[V1,P1,1],[V2,S.P2,2],[S.V3,S.P2,3],[V1,S.P4,4]].forEach(p=>c.fillText(p[2],X(p[0])+4,Y(p[1])-6));
+c.beginPath();c.arc(X(G.V),Y(G.P),6,0,7);c.fill();
+c=$('en').getContext('2d');c.clearRect(0,0,360,70);c.font='12px system-ui';
+c.fillStyle=C('--line');c.fillRect(118,10,2,34);c.fillStyle=G.W<0?C('--metal'):C('--hot');c.fillRect(119,16,G.W*.4,22);
+c.fillStyle=C('--ink');c.fillText(f(G.W)+' J',10,62);
+}
+$('start').onclick=()=>{if(state=='off'){state='starting';u=0;cranks=0}};
+$('stop').onclick=()=>{if(state!='off'){state='stopping';paused=false}};
+$('step').onclick=()=>{stepMode=!stepMode;paused=pass=false;$('step').className=stepMode?'on':''};
+$('next').onclick=()=>{paused=false;pass=true};
+function loop(ts){
+const dt=Math.min(.05,(ts-last)/1000||0);last=ts;
+const target=state=='running'?270:state=='starting'?110:0;
+speed+=(target-speed)*Math.min(1,dt*(state=='stopping'?.7:3));
+if(state=='stopping'&&speed<8){state='off';speed=0}
+const prev=u;if(!paused){u+=speed*dt*$('sp').value;
+if(stepMode&&(state=='starting'||state=='running')){const n0=gas(prev).name;if(gas(u%720).name!=n0){if(pass)pass=false;else{let lo=prev,hi=u;for(let k=0;k<20;k++){const m=(lo+hi)/2;gas(m%720).name==n0?lo=m:hi=m}u=lo;paused=true}}}}
+$('next').hidden=!paused;
+if(state=='starting'&&prev<360&&u>=360){cranks++;const need=S.t<-15?4:S.t<5?3:2;if(cranks>=need)state='running'}
+u%=720;$('start').className=state=='off'?'':'on';
+draw();requestAnimationFrame(loop);
+}
+let summer=false;
+function tech(){
+const t=+$('T').value,m=+$('pm').value,h=+$('ph').value,C=100,keep=summer?1:Math.max(0,1-h/48),Q=m*200*.7,cut=.4*Math.min(1,m/5)*keep;
+$('mv').textContent=m+' kg';$('hv').textContent=h+'시간';$('hl').hidden=summer;
+$('mw').className=summer?'':'on';$('ms').className=summer?'on':'';
+const base=summer?90:t,P=summer?10:20,end=summer?300:Math.ceil((90-t)*C/P/100)*100,warm=(90-t)*C/P,delay=Q/P;
+const without=x=>summer?base+P*x/C:Math.min(90,base+P*x/C);
+const withP=x=>{if(!summer)return Math.min(90,base+P*x/C/(1-cut));const hit=(95-base)*C/P;return x<hit?without(x):x<hit+delay?95:without(x-delay)};
+const [c,w,H]=fit($('pc'),.6),css=getComputedStyle(document.documentElement),col=k=>css.getPropertyValue(k).trim();
+const lo=summer?80:-40,hi=summer?130:100,X=x=>36+x/end*(w-46),Y=v=>H-20-(v-lo)/(hi-lo)*(H-30);
+c.font='12px system-ui';c.fillStyle=col('--mute');c.strokeStyle=col('--line');c.lineWidth=1;
+for(const v of summer?[90,110,130]:[-30,0,30,60,90]){c.beginPath();c.moveTo(36,Y(v));c.lineTo(w-10,Y(v));c.stroke();c.fillText(v+'℃',0,Y(v)+4)}
+c.fillText('0초',36,H-4);c.fillText(end+'초',w-44,H-4);
+for(const [fn,k] of [[without,'--metal'],[withP,'--hot']]){c.strokeStyle=col(k);c.lineWidth=2.5;c.beginPath();for(let i=0;i<=200;i++){const x=end*i/200;c[i?'lineTo':'moveTo'](X(x),Y(fn(x)))}c.stroke()}
+$('pr').innerHTML='회색: PCM 없음, 주황색: PCM 적용<br><b>'+(summer?`95 ℃ 이후의 온도 상승을 약 ${f(delay)}초 늦춤`:`90 ℃ 도달 시간 약 ${f(cut*100)}% (${f(warm*cut)}초) 단축`)+'</b>';
+const sun=+$('sun').value,k=Math.max(0,Math.min(1,(t-15)/10)),ref=.55+.21*k,q=r=>sun*4*(1-r),d=q(ref)-q(.18);
+$('sv').textContent=sun+' W/m²';
+$('tc').innerHTML=`현재 ${k==1?'밝은색':k==0?'어두운색':'중간색'} (반사율 ${f(ref*100)}%) <span style="display:inline-block;width:3em;height:1em;vertical-align:middle;border:1px solid var(--line);background:hsl(0 0% ${25+60*k}%)"></span>`;
+$('tt').innerHTML=`<tr><th>차체</th><th>흡수하는 태양열</th></tr><tr><td>일반 갈색 도색</td><td>${f(q(.18))} W</td></tr><tr><td>열변색 소재</td><td>${f(q(ref))} W</td></tr><tr><td>차이</td><td>${d>.5?'+':''}${f(d)} W</td></tr>`;
+}
+$('mw').onclick=()=>{summer=false;tech()};$('ms').onclick=()=>{summer=true;tech()};
+for(const id of['pm','ph','sun','up','uc'])$(id).oninput=()=>{calc();tech();draw()};
+addEventListener('resize',tech);
+$('T').oninput=()=>{calc();draw();tech()};
+calc();tech();requestAnimationFrame(loop);
+</script></body></html>
